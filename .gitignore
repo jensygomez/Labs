@@ -12,3 +12,10 @@ Therefore, outputting an empty .gitignore as per the rules:
 **/tfplan
 .ssh/
 **/.ssh/
+
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+

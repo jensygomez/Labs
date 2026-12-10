@@ -1,0 +1,40 @@
+1. Clonación del repositorio desde GitHub y estructura del proyecto
+Clonaste tu repositorio [https://github.com/jensygomez/Labs.git](https://github.com/jensygomez/Labs.git) en ~/projects/labs y lo abriste en Zed.
+
+Verificaste tu red local (192.168.18.8 en enp1s0), confirmaste que Proxmox (infra) seguía activo en 192.168.18.100, instalaste y conectaste Tailscale en Parrot OS (100.79.58.83) y comprobaste conectividad con infra en 100.93.29.93.
+
+Creaste la carpeta del nuevo laboratorio ~/projects/labs/infra-net-sec/ con los subdirectorios:
+
+ansible/
+
+opentofu/
+
+security/
+
+topology/
+
+Verificaste que ~/projects/labs/.gitignore excluye archivos sensibles y de estado (*.tfstate, *.tfstate.*, *.tfvars, .terraform/, rutas .ssh/).
+
+2. Creación de la llave SSH del proyecto
+Generaste el par de llaves SSH ED25519 con el nombre común del proyecto:
+
+Clave privada: ~/.ssh/infra_net_sec_ed25519 (permisos 0600).
+
+Clave pública: ~/.ssh/infra_net_sec_ed25519.pub (permisos 0644).
+
+Configuraste ~/.ssh/config (permisos 0600) para asociar esa identidad a los hosts de tu red/laboratorio.
+
+Definiste en opentofu/variables.tf las variables ssh_public_key_path, ssh_private_key_path (apuntando a ~/.ssh/infra_net_sec_ed25519*) y proxmox_password (sensitive = true), cargándolas mediante un bloque locals { ... }.
+
+3. Instalación de OpenTofu (tofu) y validación inicial
+Configuraste opentofu/providers.tf con:
+
+bpg/proxmox (>= 0.50.0) apuntando a [https://100.93.29.93:8006/](https://100.93.29.93:8006/) y nodo infra (100.93.29.93) vía SSH usando la clave privada cargada en locals.
+
+hashicorp/local (>= 2.4.0).
+
+Instalaste OpenTofu (tofu) en Parrot OS usando el instalador oficial (install-opentofu.sh con --install-method standalone).
+
+Ejecutaste tofu init dentro de ~/projects/labs/infra-net-sec/opentofu, descargando bpg/proxmox v0.125.2, hashicorp/local v2.9.1 y generando .terraform.lock.hcl.
+
+Ejecutaste TF_VAR_proxmox_password="..." tofu validate y obtuviste Success! The configuration is valid..
