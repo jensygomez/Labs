@@ -1,6 +1,0 @@
----
-- name: Configure Proxmox internal lab network
-hosts: proxmox
-become: true
-roles:
-- lab_network
