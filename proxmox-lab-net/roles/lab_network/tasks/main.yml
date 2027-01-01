@@ -1,0 +1,46 @@
+---
+- name: Enable IPv4 forwarding on Proxmox host
+ansible.posix.sysctl:
+name: net.ipv4.ip_forward
+value: "1"
+sysctl_set: true
+reload: true
+
+- name: Create VLAN-aware bridges for lab switches
+ansible.builtin.shell: |
+set -euo pipefail
+if ! ip link show "{{ item.name }}" >/dev/null 2>&1; then
+    ip link add name "{{ item.name }}" type bridge
+    fi
+    {% if item.vlan_filtering | default(false) %}
+    ip link set "{{ item.name }}" type bridge vlan_filtering 1
+    {% endif %}
+    ip link set "{{ item.name }}" up
+    loop: "{{ lab_bridges }}"
+    changed_when: false
+    
+    - name: Create router network namespaces
+    ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns list | awk '{print $1}' | grep -qx "{{ item }}"; then
+        ip netns add "{{ item }}"
+        fi
+        ip -n "{{ item }}" link set lo up
+        loop: "{{ lab_namespaces }}"
+        changed_when: false
+        
+        - name: Ensure NAT MASQUERADE rules exist for lab CIDRs on WAN bridge
+        ansible.builtin.shell: |
+        set -euo pipefail
+        iptables -t nat -C POSTROUTING -s "{{ item }}" -o "{{ lab_wan_iface }}" -j MASQUERADE 2>/dev/null || \
+        iptables -t nat -A POSTROUTING -s "{{ item }}" -o "{{ lab_wan_iface }}" -j MASQUERADE
+        loop: "{{ lab_nat_cidrs }}"
+        register: nat_result
+        changed_when: "'MASQUERADE' in nat_result.stdout or nat_result.rc == 0"
+        
+        - name: Ensure host routes to lab namespaces exist
+        ansible.builtin.shell: |
+        set -euo pipefail
+        ip route replace {{ item }}
+        loop: "{{ lab_host_routes }}"
+        changed_when: false

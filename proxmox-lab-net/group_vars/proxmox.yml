@@ -1,0 +1,22 @@
+lab_wan_iface: vmbr0
+lab_namespaces:
+  - r-edge
+  - r1
+  - r2
+
+lab_bridges:
+  - name: vmbr1
+    vlan_filtering: true
+  - name: vmbr2
+    vlan_filtering: true
+
+lab_nat_cidrs:
+  - 10.10.0.0/16
+  - 10.20.0.0/16
+  - 10.254.0.0/16
+
+lab_host_routes:
+  - 10.10.0.0/16 via 10.254.0.2 dev veth-host-edge
+  - 10.20.0.0/24 via 10.254.0.2 dev veth-host-edge
+  - 10.254.1.0/30 via 10.254.0.2 dev veth-host-edge
+  - 10.254.2.0/30 via 10.254.0.2 dev veth-host-edge
