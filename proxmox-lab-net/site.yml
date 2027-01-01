@@ -1,0 +1,7 @@
+---
+- name: Deploy Proxmox internal lab network (Router-EDGE, R1-Oficinas, R2-DC)
+  hosts: proxmox
+  become: true
+  roles:
+    - lab_network
+    - lab_acl_it
