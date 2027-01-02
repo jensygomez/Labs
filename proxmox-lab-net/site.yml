@@ -11,4 +11,5 @@
     - include_tasks: tasks/05_acl.yml
     - include_tasks: tasks/06_pc_it_01.yml
     - include_tasks: tasks/07_srv_web.yml
+    - include_tasks: tasks/08_configure_srv_web.yml
     - include_tasks: tasks/20_test.yml

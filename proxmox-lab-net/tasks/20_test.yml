@@ -1,3 +1,4 @@
+     
 ---
 # ============================================================
 # 20_test.yml - Pruebas de conectividad y validación de ACLs
@@ -9,18 +10,18 @@
     connectivity_tests:
       - source: "PC-IT-01"
         target: "INTERNET (8.8.8.8)"
-        cmd: "ping -c 2 -W 2 8.8.8.8"
+        cmd: "ping -c 1 -W 1 8.8.8.8"
         host: "10.10.10.50"
         user: "debian"
       
       - source: "PC-IT-01"
-        target: "SRV-WEB (10.20.0.50)"
-        cmd: "ping -c 2 -W 2 10.20.0.50"
+        target: "SRV-WEB (HTTP 80)"
+        cmd: "curl -f -s http://10.20.0.50"
         host: "10.10.10.50"
         user: "debian"
 
-# 2. EJECUTAR LAS PRUEBAS (desde Parrot, no desde Proxmox)
-- name: Ejecutar pruebas de ping
+# 2. EJECUTAR LAS PRUEBAS (desde Parrot)
+- name: Ejecutar pruebas de ping y curl
   ansible.builtin.command: >
     ssh -o BatchMode=yes -o ConnectTimeout=5
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
@@ -45,4 +46,4 @@
       {% for res in test_results.results %}
       {{ res.item.source }} --> {{ res.item.target }} --> {{ '✅ OK' if res.rc == 0 else '❌ FAIL' }}
       {% endfor %}
-      =========================================
+      =========================================      
