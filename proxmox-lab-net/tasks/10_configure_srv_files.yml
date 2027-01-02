@@ -1,96 +1,94 @@
 ---
-# ============================================================
-# 03_configure_srv_files.yml - Configurar SRV-FILES (Samba + SELinux)
-# ============================================================
-
-# 1. ACTUALIZAR E INSTALAR SAMBA
-- name: Actualizar sistema e instalar Samba en SRV-FILES
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 almalinux@10.20.0.51
-    "sudo dnf update -y && sudo dnf install -y samba samba-common-tools"
+# 10_configure_srv_files.yml - Configurar SRV-FILES (Samba + SELinux)
+- name: Configurar SRV-FILES
   delegate_to: localhost
   become: false
-  register: dnf_install
-  changed_when: "'Installed' in dnf_install.stdout or 'Updated' in dnf_install.stdout"
-  failed_when: false
+  vars:
+    files_ip: "10.20.0.51"
+    files_ssh: "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 almalinux@{{ files_ip }}"
+    smb_password: "Cambiar123"   # solo laboratorio; luego usa ansible-vault
+  block:
+    - name: Esperar SSH en SRV-FILES
+      ansible.builtin.wait_for:
+        host: "{{ files_ip }}"
+        port: 22
+        search_regex: OpenSSH
+        timeout: 180
 
-# 2. CREAR DIRECTORIOS COMPARTIDOS
-- name: Crear carpetas para los compartidos
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "sudo mkdir -p /srv/files/publico /srv/files/rrhh && sudo chmod -R 777 /srv/files"
-  delegate_to: localhost
-  become: false
-  changed_when: false
+    - name: Esperar a que termine Cloud-Init
+      ansible.builtin.shell: >
+        {{ files_ssh }} "sudo cloud-init status --wait"
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
 
-# 3. CONFIGURAR SELINUX (Contexto samba_share_t)
-- name: Ajustar contexto de SELinux para las carpetas compartidas
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "sudo chcon -t samba_share_t /srv/files/publico && sudo chcon -t samba_share_t /srv/files/rrhh"
-  delegate_to: localhost
-  become: false
-  changed_when: false
+    - name: Actualizar e instalar paquetes
+      ansible.builtin.shell: >
+        {{ files_ssh }} "sudo dnf upgrade -y &&
+        sudo dnf install -y samba samba-common-tools firewalld policycoreutils-python-utils"
 
-# 4. ESCRIBIR CONFIGURACIÓN DE SAMBA (smb.conf)
-- name: Respaldo y configuración de smb.conf
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "sudo cp /etc/samba/smb.conf /etc/samba/smb.conf.bak && sudo tee /etc/samba/smb.conf << 'EOF'
-[global]
-    workgroup = WORKGROUP
-    server string = SRV-FILES Samba Server
-    security = user
-    map to guest = Bad User
-    log file = /var/log/samba/log.%m
-    max log size = 50
+    - name: Crear carpetas compartidas
+      ansible.builtin.shell: >
+        {{ files_ssh }} "sudo mkdir -p /srv/files/publico /srv/files/rrhh &&
+        sudo chmod 0777 /srv/files/publico &&
+        sudo chown almalinux: /srv/files/rrhh &&
+        sudo chmod 0770 /srv/files/rrhh"
 
-[publico]
-    path = /srv/files/publico
-    browsable = yes
-    writable = yes
-    guest ok = yes
-    read only = no
+    - name: Contexto SELinux persistente
+      ansible.builtin.shell: >
+        {{ files_ssh }} "(sudo semanage fcontext -a -t samba_share_t '/srv/files(/.*)?' ||
+        sudo semanage fcontext -m -t samba_share_t '/srv/files(/.*)?') &&
+        sudo restorecon -Rv /srv/files"
 
-[rrhh]
-    path = /srv/files/rrhh
-    browsable = yes
-    writable = yes
-    guest ok = no
-    valid users = almalinux
-EOF"
-  delegate_to: localhost
-  become: false
-  changed_when: false
+    - name: Escribir y validar smb.conf
+      ansible.builtin.shell: |
+        set -e
+        {{ files_ssh }} "cat > /tmp/smb.conf" << 'EOF'
+        [global]
+            workgroup = WORKGROUP
+            server string = SRV-FILES Samba Server
+            security = user
+            map to guest = Bad User
+            log file = /var/log/samba/log.%m
+            max log size = 50
 
-# 5. CONFIGURAR FIREWALLD
-- name: Abrir puerto Samba en firewalld
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "sudo firewall-cmd --permanent --add-service=samba && sudo firewall-cmd --reload"
-  delegate_to: localhost
-  become: false
-  changed_when: false
+        [publico]
+            path = /srv/files/publico
+            browseable = yes
+            read only = no
+            guest ok = yes
 
-# 6. INICIAR Y HABILITAR SERVICIOS
-- name: Iniciar y habilitar Samba (smb y nmb) al arranque
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "sudo systemctl enable --now smb nmb"
-  delegate_to: localhost
-  become: false
-  changed_when: false
+        [rrhh]
+            path = /srv/files/rrhh
+            browseable = yes
+            read only = no
+            guest ok = no
+            valid users = almalinux
+        EOF
+        {{ files_ssh }} "testparm -s /tmp/smb.conf >/dev/null &&
+        sudo cp -n /etc/samba/smb.conf /etc/samba/smb.conf.orig &&
+        sudo install -m 0644 /tmp/smb.conf /etc/samba/smb.conf"
 
-# 7. VERIFICACIÓN
-- name: Verificar estado de SELinux y Samba
-  ansible.builtin.shell: >
-    ssh -o StrictHostKeyChecking=no almalinux@10.20.0.51
-    "getenforce && systemctl is-active smb"
-  delegate_to: localhost
-  become: false
-  register: srv_files_status
-  changed_when: false
+    - name: Crear usuario Samba
+      ansible.builtin.shell: >
+        printf '%s\n' '{{ smb_password }}' '{{ smb_password }}' |
+        {{ files_ssh }} "sudo smbpasswd -s -a almalinux"
+      no_log: true
 
-- name: Mostrar estado de SRV-FILES
-  ansible.builtin.debug:
-    msg: "SELinux: {{ srv_files_status.stdout_lines[0] }} | Samba: {{ srv_files_status.stdout_lines[1] }}"
+    - name: Firewall y servicios
+      ansible.builtin.shell: >
+        {{ files_ssh }} "sudo systemctl enable --now firewalld &&
+        sudo firewall-cmd --permanent --add-service=samba &&
+        sudo firewall-cmd --reload &&
+        sudo systemctl enable smb nmb &&
+        sudo systemctl restart smb nmb"
+
+    - name: Verificar
+      ansible.builtin.shell: >
+        {{ files_ssh }} "getenforce; systemctl is-active smb nmb"
+      register: srv_files_status
+      changed_when: false
+
+    - name: Mostrar estado
+      ansible.builtin.debug:
+        var: srv_files_status.stdout_lines

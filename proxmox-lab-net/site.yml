@@ -4,14 +4,25 @@
   become: true
 
   tasks:
-    - include_tasks: tasks/01_devices.yml
-    - include_tasks: tasks/02_cabling.yml
-    - include_tasks: tasks/03_routing.yml
-    - include_tasks: tasks/04_nat.yml
-    - include_tasks: tasks/05_acl.yml
-    - include_tasks: tasks/06_pc_it_01.yml
-    - include_tasks: tasks/07_srv_web.yml
-    - include_tasks: tasks/08_configure_srv_web.yml
-    - include_tasks: tasks/09_srv_files.yml
-    - include_tasks: tasks/10_configure_srv_files.yml
-    - include_tasks: tasks/20_test.yml
+    - import_tasks: tasks/01_devices.yml
+      tags: [devices]
+    - import_tasks: tasks/02_cabling.yml
+      tags: [cabling]
+    - import_tasks: tasks/03_routing.yml
+      tags: [routing]
+    - import_tasks: tasks/04_nat.yml
+      tags: [nat]
+    - import_tasks: tasks/05_acl.yml
+      tags: [acl]
+    - import_tasks: tasks/06_pc_it_01.yml
+      tags: [pc]
+    - import_tasks: tasks/07_srv_web.yml
+      tags: [web_vm]
+    - import_tasks: tasks/08_configure_srv_web.yml
+      tags: [web]
+    - import_tasks: tasks/09_srv_files.yml
+      tags: [files_vm]
+    - import_tasks: tasks/10_configure_srv_files.yml
+      tags: [files]
+    - import_tasks: tasks/20_test.yml
+      tags: [test]
