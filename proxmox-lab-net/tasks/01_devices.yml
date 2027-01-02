@@ -1,0 +1,83 @@
+---
+# ============================================================
+# 01_devices.yml - Crear dispositivos (sin cables)
+# ============================================================
+
+- name: Enable IPv4 forwarding on Proxmox host
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_set: true
+    reload: true
+
+# ------------------------------------------------------------
+# SWITCHES (Bridges L2)
+# ------------------------------------------------------------
+- name: Create SW_OFICINAS (vmbr1 - VLAN-aware bridge)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip link show vmbr1 >/dev/null 2>&1; then
+      ip link add name vmbr1 type bridge
+    fi
+    ip link set vmbr1 type bridge vlan_filtering 1
+    ip link set vmbr1 up
+  changed_when: false
+
+- name: Create SW_DATACENTER (vmbr2 - plain bridge)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip link show vmbr2 >/dev/null 2>&1; then
+      ip link add name vmbr2 type bridge
+    fi
+    ip link set vmbr2 up
+  changed_when: false
+
+# ------------------------------------------------------------
+# ROUTERS (Namespaces L3)
+# ------------------------------------------------------------
+- name: Create ROUTER_EDGE namespace
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns list | awk '{print $1}' | grep -qx "{{ lab_router_edge }}"; then
+      ip netns add "{{ lab_router_edge }}"
+    fi
+    ip -n "{{ lab_router_edge }}" link set lo up
+    ip netns exec "{{ lab_router_edge }}" sysctl -w net.ipv4.ip_forward=1 >/dev/null
+  changed_when: false
+
+- name: Create ROUTER_OFICINAS namespace
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns list | awk '{print $1}' | grep -qx "{{ lab_router_oficinas }}"; then
+      ip netns add "{{ lab_router_oficinas }}"
+    fi
+    ip -n "{{ lab_router_oficinas }}" link set lo up
+    ip netns exec "{{ lab_router_oficinas }}" sysctl -w net.ipv4.ip_forward=1 >/dev/null
+  changed_when: false
+
+- name: Create ROUTER_DATACENTER namespace
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns list | awk '{print $1}' | grep -qx "{{ lab_router_datacenter }}"; then
+      ip netns add "{{ lab_router_datacenter }}"
+    fi
+    ip -n "{{ lab_router_datacenter }}" link set lo up
+    ip netns exec "{{ lab_router_datacenter }}" sysctl -w net.ipv4.ip_forward=1 >/dev/null
+  changed_when: false
+
+# ------------------------------------------------------------
+# VERIFICACIÓN
+# ------------------------------------------------------------
+- name: Verify devices created
+  ansible.builtin.shell: |
+    echo "=== Switches ==="
+    ip -br link show | grep -E 'vmbr1|vmbr2'
+    echo ""
+    echo "=== Routers ==="
+    ip netns list
+  changed_when: false
+  register: devices_check
+
+- name: Show devices status
+  ansible.builtin.debug:
+    var: devices_check.stdout_lines

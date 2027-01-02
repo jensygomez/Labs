@@ -1,0 +1,132 @@
+---
+# ============================================================
+# 03_cabling.yml - Conectar dispositivos (SOLO después de que existan)
+# ============================================================
+
+# ------------------------------------------------------------
+# CABLE 1: Host <-> ROUTER_EDGE (WAN link)
+# ------------------------------------------------------------
+- name: "CABLE 1 | Host <-> ROUTER_EDGE"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip link show veth-host-edge >/dev/null 2>&1; then
+      ip link add veth-host-edge type veth peer name veth-edge-host
+      ip link set veth-edge-host netns "{{ lab_router_edge }}"
+      ip addr add 10.254.0.1/30 dev veth-host-edge
+      ip link set veth-host-edge up
+      ip netns exec "{{ lab_router_edge }}" ip addr add 10.254.0.2/30 dev veth-edge-host
+      ip netns exec "{{ lab_router_edge }}" ip link set veth-edge-host up
+    fi
+  changed_when: false
+
+# ------------------------------------------------------------
+# CABLE 2: ROUTER_EDGE <-> ROUTER_OFICINAS
+# ------------------------------------------------------------
+- name: "CABLE 2 | ROUTER_EDGE <-> ROUTER_OFICINAS"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns exec "{{ lab_router_edge }}" ip link show veth-edge-r1 >/dev/null 2>&1; then
+      ip link add veth-edge-r1 type veth peer name veth-r1-edge
+      ip link set veth-edge-r1 netns "{{ lab_router_edge }}"
+      ip link set veth-r1-edge netns "{{ lab_router_oficinas }}"
+      ip netns exec "{{ lab_router_edge }}" ip addr add 10.254.1.1/30 dev veth-edge-r1
+      ip netns exec "{{ lab_router_oficinas }}" ip addr add 10.254.1.2/30 dev veth-r1-edge
+      ip netns exec "{{ lab_router_edge }}" ip link set veth-edge-r1 up
+      ip netns exec "{{ lab_router_oficinas }}" ip link set veth-r1-edge up
+    fi
+  changed_when: false
+
+# ------------------------------------------------------------
+# CABLE 3: ROUTER_EDGE <-> ROUTER_DATACENTER
+# ------------------------------------------------------------
+- name: "CABLE 3 | ROUTER_EDGE <-> ROUTER_DATACENTER"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip netns exec "{{ lab_router_edge }}" ip link show veth-edge-r2 >/dev/null 2>&1; then
+      ip link add veth-edge-r2 type veth peer name veth-r2-edge
+      ip link set veth-edge-r2 netns "{{ lab_router_edge }}"
+      ip link set veth-r2-edge netns "{{ lab_router_datacenter }}"
+      ip netns exec "{{ lab_router_edge }}" ip addr add 10.254.2.1/30 dev veth-edge-r2
+      ip netns exec "{{ lab_router_datacenter }}" ip addr add 10.254.2.2/30 dev veth-r2-edge
+      ip netns exec "{{ lab_router_edge }}" ip link set veth-edge-r2 up
+      ip netns exec "{{ lab_router_datacenter }}" ip link set veth-r2-edge up
+    fi
+  changed_when: false
+
+# ------------------------------------------------------------
+# CABLE 4: ROUTER_OFICINAS <-> SW_OFICINAS (TRUNK VLAN 10, 20, 30)
+# ------------------------------------------------------------
+- name: "CABLE 4 | ROUTER_OFICINAS <-> SW_OFICINAS (trunk)"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip link show sw1-p0 >/dev/null 2>&1; then
+      ip link add veth-r1-sw1 type veth peer name sw1-p0
+      ip link set veth-r1-sw1 netns "{{ lab_router_oficinas }}"
+      ip link set sw1-p0 master vmbr1
+      ip link set sw1-p0 up
+      ip netns exec "{{ lab_router_oficinas }}" ip link set veth-r1-sw1 up
+    fi
+  changed_when: false
+
+# ------------------------------------------------------------
+# CABLE 4b: Configurar VLANs en el puerto trunk (una por una)
+# ------------------------------------------------------------
+- name: "CABLE 4b | Agregar VLAN 10, 20, 30 a sw1-p0 (trunk)"
+  ansible.builtin.command: bridge vlan add dev sw1-p0 vid {{ item }}
+  loop: [10, 20, 30]
+  changed_when: false
+  failed_when: false
+
+# ------------------------------------------------------------
+# CABLE 4c: Subinterfaces VLAN en ROUTER_OFICINAS
+# ------------------------------------------------------------
+- name: "CABLE 4c | Subinterfaces VLAN en ROUTER_OFICINAS"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    IFACE="veth-r1-sw1.{{ item.vid }}"
+    if ! ip netns exec "{{ lab_router_oficinas }}" ip link show "$IFACE" >/dev/null 2>&1; then
+      ip netns exec "{{ lab_router_oficinas }}" ip link add link veth-r1-sw1 name "$IFACE" type vlan id "{{ item.vid }}"
+      ip netns exec "{{ lab_router_oficinas }}" ip addr add "{{ item.cidr }}" dev "$IFACE"
+      ip netns exec "{{ lab_router_oficinas }}" ip link set "$IFACE" up
+    fi
+  loop: "{{ lab_vlans_oficinas }}"
+  changed_when: false
+
+# ------------------------------------------------------------
+# CABLE 5: ROUTER_DATACENTER <-> SW_DATACENTER
+# ------------------------------------------------------------
+- name: "CABLE 5 | ROUTER_DATACENTER <-> SW_DATACENTER"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! ip link show sw2-p0 >/dev/null 2>&1; then
+      ip link add veth-r2-sw2 type veth peer name sw2-p0
+      ip link set veth-r2-sw2 netns "{{ lab_router_datacenter }}"
+      ip link set sw2-p0 master vmbr2
+      ip link set sw2-p0 up
+      ip netns exec "{{ lab_router_datacenter }}" ip addr add 10.20.0.1/24 dev veth-r2-sw2
+      ip netns exec "{{ lab_router_datacenter }}" ip link set veth-r2-sw2 up
+    fi
+  changed_when: false
+
+# ------------------------------------------------------------
+# VERIFICACIÓN DE CABLES
+# ------------------------------------------------------------
+- name: "VERIFY | Mostrar estado de todos los cables"
+  ansible.builtin.shell: |
+    echo "=== Host interfaces ==="
+    ip -br link show | grep -E 'veth|sw[12]-p0'
+    echo ""
+    echo "=== VLANs en sw1-p0 (trunk) ==="
+    bridge vlan show dev sw1-p0
+    echo ""
+    echo "=== ROUTER_OFICINAS interfaces ==="
+    ip netns exec "{{ lab_router_oficinas }}" ip -br link show
+    echo ""
+    echo "=== ROUTER_OFICINAS VLANs ==="
+    ip netns exec "{{ lab_router_oficinas }}" ip -br addr show
+  changed_when: false
+  register: cabling_check
+
+- name: "VERIFY | Resultado de cableado"
+  ansible.builtin.debug:
+    var: cabling_check.stdout_lines

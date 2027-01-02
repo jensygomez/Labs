@@ -1,18 +1,12 @@
 ---
-- name: Deploy Proxmox internal lab network and Cloud-Init VMs
+- name: Deploy Proxmox Lab Network
   hosts: proxmox
   become: true
-  roles:
-    - role: lab_network
-      tags: [network]
-    - role: lab_acl_it
-      tags: [acl, it]
-    - role: lab_vms_cloudinit
-      tags: [vms, cloudinit]
 
-- name: Configure SRV-WEB inside Data Center (vmbr2)
-  hosts: dc_servers
-  become: true
-  roles:
-    - role: lab_srv_web
-      tags: [web, srv_web]
+  tasks:
+    - include_tasks: tasks/01_devices.yml
+    - include_tasks: tasks/02_vms.yml
+    - include_tasks: tasks/03_cabling.yml
+    - include_tasks: tasks/04_routing.yml
+    - include_tasks: tasks/05_nat.yml
+    - include_tasks: tasks/06_acl.yml

@@ -1,75 +1,46 @@
 ---
-lab_wan_iface: vmbr0
-
-# Nombres unificados
-lab_ns_edge: r-edge
-lab_ns_r1: r1-oficinas
-lab_ns_r2: r2-dc
-
-lab_bridges:
+# === Switches (Bridges L2) ===
+lab_switches:
   - name: vmbr1
-    label: SW1-L2 (oficinas)
+    label: SW_OFICINAS
     vlan_filtering: true
   - name: vmbr2
-    label: Sw2-L2 (Data Center)
-    vlan_filtering: true
+    label: SW_DATACENTER
+    vlan_filtering: false
 
-lab_r1_vlans:
-  - { vid: 10, cidr: 10.10.10.1/24 }
-  - { vid: 20, cidr: 10.10.20.1/24 }
-  - { vid: 30, cidr: 10.10.30.1/24 }
+# === Routers (Namespaces L3) ===
+lab_router_edge: ROUTER_EDGE
+lab_router_oficinas: ROUTER_OFICINAS
+lab_router_datacenter: ROUTER_DATACENTER
 
-lab_nat_cidrs:
-  - 10.10.0.0/16
-  - 10.20.0.0/16
-  - 10.254.0.0/16
+# === VLANs en SW_OFICINAS ===
+lab_vlans_oficinas:
+  - vid: 10
+    cidr: "10.10.10.1/24"
+    name: VLAN_IT
+  - vid: 20
+    cidr: "10.10.20.1/24"
+    name: VLAN_USERS
+  - vid: 30
+    cidr: "10.10.30.1/24"
+    name: VLAN_GUEST
 
-lab_host_routes:
-  - 10.10.0.0/16 via 10.254.0.2 dev veth-host-edge
-  - 10.20.0.0/24 via 10.254.0.2 dev veth-host-edge
-  - 10.254.1.0/30 via 10.254.0.2 dev veth-host-edge
-  - 10.254.2.0/30 via 10.254.0.2 dev veth-host-edge
-
-# --- Rol lab_acl_it (VLAN 10 - TI) ---
-lab_it_vlan_id: 10
-lab_it_cidr: 10.10.10.0/24
-lab_office_cidr: 10.10.0.0/16
-lab_dc_cidr: 10.20.0.0/24
-
-# --- Rol lab_vms_cloudinit (IaC de VMs) ---
-lab_vm_storage: local-lvm
-lab_template_vmid: 9000
-lab_template_name: tpl-debian-cloudinit
-lab_cloud_image_url: https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
-lab_cloud_image_path: /var/lib/vz/template/qcow2/debian-12-genericcloud-amd64.qcow2
-lab_ssh_pubkey_path: ~/.ssh/id_ed25519.pub
-
+# === VMs ===
 lab_vms:
-  - vmid: 9101
-    name: pc-ti-01
-    cores: 2
-    memory: 2048
-    bridge: vmbr1
-    tag: 10
-    ipconfig0: ip=10.10.10.50/24,gw=10.10.10.1
-    nameserver: 1.1.1.1
-    ciuser: debian
+  - id: 9101
+    name: PC_IT_01
+    vlan: 10
+    ip: "10.10.10.50/24"
+    gateway: "10.10.10.1"
 
-# --- Plantilla Cloud-Init RHEL (AlmaLinux 9) + VM SRV-WEB ---
-lab_rhel_template_vmid: 9001
-lab_rhel_template_name: tpl-almalinux-9-cloudinit
-lab_rhel_image_url: https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2
-lab_rhel_image_path: /var/lib/vz/template/qcow2/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2
+# === Host routes (retorno desde host) ===
+lab_host_routes:
+  - "10.10.0.0/16 via 10.254.0.2"
+  - "10.20.0.0/24 via 10.254.0.2"
+  - "10.254.1.0/30 via 10.254.0.2"
+  - "10.254.2.0/30 via 10.254.0.2"
 
-lab_rhel_vms:
-  - vmid: 9201
-    name: srv-web
-    cores: 2
-    memory: 2048
-    bridge: vmbr2
-    ipconfig0: ip=10.20.0.10/24,gw=10.20.0.1
-    nameserver: 1.1.1.1
-    ciuser: almalinux
-
-lab_srv_web_host: 10.20.0.10
-lab_srv_web_user: almalinux
+# === NAT ===
+lab_wan_iface: vmbr0
+lab_nat_cidrs:
+  - "10.254.0.0/16"
