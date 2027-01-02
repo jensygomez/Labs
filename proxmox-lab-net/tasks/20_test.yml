@@ -1,22 +1,48 @@
-# ------------------------------------------------------------
-# 4. PRUEBA DE CONECTIVIDAD A INTERNET
-# ------------------------------------------------------------
+---
+# ============================================================
+# 20_test.yml - Pruebas de conectividad y validación de ACLs
+# ============================================================
 
-- name: "TEST | Ping a 8.8.8.8 desde PC-IT-01"
+# 1. DEFINIR LAS PRUEBAS
+- name: Definir lista de pruebas de conectividad
+  ansible.builtin.set_fact:
+    connectivity_tests:
+      - source: "PC-IT-01"
+        target: "INTERNET (8.8.8.8)"
+        cmd: "ping -c 2 -W 2 8.8.8.8"
+        host: "10.10.10.50"
+        user: "debian"
+      
+      - source: "PC-IT-01"
+        target: "SRV-WEB (10.20.0.50)"
+        cmd: "ping -c 2 -W 2 10.20.0.50"
+        host: "10.10.10.50"
+        user: "debian"
+
+# 2. EJECUTAR LAS PRUEBAS (desde Parrot, no desde Proxmox)
+- name: Ejecutar pruebas de ping
   ansible.builtin.command: >
     ssh -o BatchMode=yes -o ConnectTimeout=5
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-    debian@10.10.10.50 "ping -c 3 -W 2 8.8.8.8"
+    {{ item.user }}@{{ item.host }} "{{ item.cmd }}"
+  loop: "{{ connectivity_tests }}"
+  loop_control:
+    label: "{{ item.source }} -> {{ item.target }}"
   delegate_to: localhost
   become: false
-  register: ping_internet
+  register: test_results
   changed_when: false
   failed_when: false
 
-- name: "RESULTADO | Conectividad a internet"
+# 3. MOSTRAR RESUMEN LIMPIO
+- name: Mostrar resumen de conectividad
   ansible.builtin.debug:
-    msg:
-      - "rc={{ ping_internet.rc }}"
-      - "{{ ping_internet.stdout_lines }}"
-      - "{{ ping_internet.stderr_lines }}"
-      - "{{ '✅ INTERNET FUNCIONA' if ping_internet.rc == 0 else '❌ FALLÓ (ver stderr)' }}"
+    msg: |
+      
+      =========================================
+             RESUMEN DE CONECTIVIDAD
+      =========================================
+      {% for res in test_results.results %}
+      {{ res.item.source }} --> {{ res.item.target }} --> {{ '✅ OK' if res.rc == 0 else '❌ FAIL' }}
+      {% endfor %}
+      =========================================
