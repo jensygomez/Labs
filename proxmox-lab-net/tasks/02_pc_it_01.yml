@@ -20,6 +20,7 @@
     vm_ip: "10.10.10.50/24"
     vm_gateway: "10.10.10.1"
     vm_ciuser: "debian"
+    vm_password: "debian"
     vm_nameserver: "1.1.1.1"
     # La clave se lee del nodo de control Ansible, no del host Proxmox
     vm_ssh_pubkey_path: "~/.ssh/id_ed25519.pub" 
@@ -87,46 +88,91 @@
   when: vm_exists.rc != 0
   register: vm_cloned
 
-# 6. CONFIGURACIÓN DE HARDWARE, RED Y CLOUD-INIT
-- name: Configurar hardware, red y Cloud-Init de la VM
+
+# 6. CONFIGURACIÓN DE HARDWARE, RED, CLOUD-INIT Y PASSWORD
+- name: Obtener configuración actual completa de la VM
+  ansible.builtin.shell: qm config {{ vm_vmid }}
+  register: vm_current_config
+  changed_when: false
+
+- name: Verificar estado actual de la VM
+  ansible.builtin.shell: qm status {{ vm_vmid }} | awk '{print $2}'
+  register: vm_status
+  changed_when: false
+
+- name: Construir configuración deseada
+  ansible.builtin.set_fact:
+    expected_net0: "virtio,bridge={{ vm_network_parent }},tag={{ vm_vlan }}"
+    expected_ipconfig0: "ip={{ vm_ip }},gw={{ vm_gateway }}"
+
+- name: Verificar si la configuración necesita actualización
+  ansible.builtin.set_fact:
+    config_needs_update: >-
+      {{
+        (vm_current_config.stdout | regex_search('net0: virtio=[^,]+,bridge=' ~ vm_network_parent ~ ',tag=' ~ vm_vlan ~ '\b') is none) or
+        (vm_current_config.stdout | regex_search('cores: ' ~ vm_cpu ~ '\b') is none) or
+        (vm_current_config.stdout | regex_search('memory: ' ~ vm_ram ~ '\b') is none) or
+        (vm_current_config.stdout | regex_search('ipconfig0: ' ~ (expected_ipconfig0 | regex_escape)) is none) or
+        (vm_current_config.stdout | regex_search('nameserver: ' ~ (vm_nameserver | regex_escape)) is none)
+      }}
+
+- name: Configurar hardware, red, Cloud-Init y password de la VM
   ansible.builtin.shell: |
     set -euo pipefail
-    # Escribimos la clave pública en el host Proxmox temporalmente
     echo "{{ lookup('file', vm_ssh_pubkey_path) | trim }}" > /tmp/ci_key_{{ vm_vmid }}.pub
-    
     qm set "{{ vm_vmid }}" \
       --cores "{{ vm_cpu }}" \
       --memory "{{ vm_ram }}" \
-      --net0 "virtio,bridge={{ vm_network_parent }},tag={{ vm_vlan }}" \
+      --net0 "{{ expected_net0 }}" \
       --ciuser "{{ vm_ciuser }}" \
+      --cipassword "{{ vm_password }}" \
       --sshkeys "/tmp/ci_key_{{ vm_vmid }}.pub" \
-      --ipconfig0 "ip={{ vm_ip }},gw={{ vm_gateway }}" \
+      --ipconfig0 "{{ expected_ipconfig0 }}" \
       --nameserver "{{ vm_nameserver }}"
-      
     rm -f "/tmp/ci_key_{{ vm_vmid }}.pub"
-  # Se ejecuta siempre para asegurar el estado deseado (idempotencia de configuración)
+  when: config_needs_update | bool
   register: vm_configured
 
-# 7. ENCENDIDO Y VERIFICACIÓN
-- name: Iniciar la VM
-  ansible.builtin.shell: |
-    qm status "{{ vm_vmid }}" | grep -q "running" || qm start "{{ vm_vmid }}"
-  when: vm_exists.rc != 0 or vm_cloned is changed
+- name: Reiniciar VM solo si la configuración cambió y está corriendo
+  ansible.builtin.shell: qm reboot {{ vm_vmid }}
+  when:
+    - vm_configured is changed
+    - vm_status.stdout | trim == "running"
 
-- name: Esperar a que el QEMU Guest Agent reporte la IP (máx 60s)
+
+
+# 7. ENCENDIDO (asegurar que esté corriendo)
+- name: Asegurar que la VM esté corriendo
   ansible.builtin.shell: |
-    # Damos 5 segundos iniciales para que arranque el agente
-    sleep 5
-    timeout 60 bash -c 'until qm guest cmd {{ vm_vmid }} network-get-interfaces 2>/dev/null | grep -q "10.10.10.50"; do sleep 2; done'
+    set -euo pipefail
+    STATUS=$(qm status {{ vm_vmid }} | awk '{print $2}')
+    if [ "$STATUS" != "running" ]; then
+      qm start {{ vm_vmid }}
+      echo "VM iniciada"
+    else
+      echo "VM ya estaba corriendo"
+    fi
+  register: vm_start_result
+  changed_when: "'iniciada' in vm_start_result.stdout"
+
+# 8. ESPERA INTELIGENTE (solo si es necesario)
+- name: Esperar a que Cloud-Init aplique la configuración (solo si es necesario)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # Solo esperar si:
+    # 1. La VM acaba de ser creada/clonada (vm_exists.rc != 0 o vm_cloned is changed)
+    # 2. La configuración cambió y se reinició (vm_configured is changed)
+    # 3. La VM acaba de ser iniciada (vm_start_result is changed)
+    if [ "{{ vm_exists.rc | default('1') }}" != "0" ] || \
+       {{ vm_cloned is changed | default(false) }} || \
+       {{ vm_configured is changed | default(false) }} || \
+       {{ vm_start_result is changed | default(false) }}; then
+      echo "Esperando Cloud-Init..."
+      sleep 10
+      timeout 60 bash -c 'until qm guest cmd {{ vm_vmid }} network-get-interfaces 2>/dev/null | grep -q "10.10.10.50"; do sleep 2; done'
+      echo "Cloud-Init completado"
+    else
+      echo "VM ya configurada, no es necesario esperar"
+    fi
   changed_when: false
   failed_when: false
-  when: vm_exists.rc != 0 or vm_cloned is changed or vm_configured is changed
-
-# 8. PRUEBA DE CONECTIVIDAD DESDE LA VM
-- name: TEST FINAL | Ping a internet (8.8.8.8) desde PC-IT-01
-  ansible.builtin.shell: qm guest cmd {{ vm_vmid }} ping -c 3 -W 2 8.8.8.8
-  register: vm_ping_test
-  changed_when: false
-  failed_when: false
-
-

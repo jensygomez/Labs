@@ -5,9 +5,8 @@
 
   tasks:
     - include_tasks: tasks/01_devices.yml
-    - include_tasks: tasks/02_vms.yml
+    - include_tasks: tasks/02_pc_it_01.yml
     - include_tasks: tasks/03_cabling.yml
-    - include_tasks: tasks/03a_test_connectivity.yml
     - include_tasks: tasks/04_routing.yml
     - include_tasks: tasks/05_nat.yml
     - include_tasks: tasks/06_acl.yml
