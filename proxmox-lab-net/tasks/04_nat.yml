@@ -64,25 +64,4 @@
   ansible.builtin.debug:
     var: nat_rules.stdout_lines
 
-# ------------------------------------------------------------
-# 4. PRUEBA DE CONECTIVIDAD A INTERNET
-# ------------------------------------------------------------
 
-- name: "TEST | Ping a 8.8.8.8 desde PC-IT-01"
-  ansible.builtin.command: >
-    ssh -o BatchMode=yes -o ConnectTimeout=5
-    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-    debian@10.10.10.50 "ping -c 3 -W 2 8.8.8.8"
-  delegate_to: localhost
-  become: false
-  register: ping_internet
-  changed_when: false
-  failed_when: false
-
-- name: "RESULTADO | Conectividad a internet"
-  ansible.builtin.debug:
-    msg:
-      - "rc={{ ping_internet.rc }}"
-      - "{{ ping_internet.stdout_lines }}"
-      - "{{ ping_internet.stderr_lines }}"
-      - "{{ '✅ INTERNET FUNCIONA' if ping_internet.rc == 0 else '❌ FALLÓ (ver stderr)' }}"

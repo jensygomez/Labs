@@ -10,3 +10,4 @@
     - include_tasks: tasks/04_nat.yml
     - include_tasks: tasks/05_acl.yml
     - include_tasks: tasks/06_pc_it_01.yml
+    - include_tasks: tasks/20_test.yml
