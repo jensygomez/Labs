@@ -1,0 +1,93 @@
+---
+# ============================================================
+# 08_configure_srv_web.yml - Configurar SRV-WEB (AlmaLinux 9)
+# ============================================================
+- name: Configurar SRV-WEB
+  delegate_to: localhost
+  become: false
+  vars:
+    web_ip: "10.20.0.50"
+    web_ssh: "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 almalinux@{{ web_ip }}"
+  block:
+    # 1. ACTUALIZAR
+    - name: Actualizar el sistema
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo dnf upgrade -y"
+      register: dnf_upgrade
+      changed_when: "'Nothing to do' not in dnf_upgrade.stdout"
+
+    # 2. REINICIAR SOLO SI HACE FALTA
+    - name: Instalar needs-restarting
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo dnf install -y dnf-utils"
+      register: dnf_utils
+      changed_when: "'Nothing to do' not in dnf_utils.stdout"
+
+    - name: Verificar si requiere reinicio
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo needs-restarting -r"
+      register: reboot_check
+      changed_when: false
+      failed_when: reboot_check.rc not in [0, 1]
+
+    - name: Reiniciar SRV-WEB
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo systemd-run --on-active=2 systemctl reboot"
+      when: reboot_check.rc == 1
+
+    - name: Esperar a que vuelva SSH
+      ansible.builtin.wait_for:
+        host: "{{ web_ip }}"
+        port: 22
+        search_regex: OpenSSH
+        delay: 20
+        timeout: 180
+      when: reboot_check.rc == 1
+
+    # 3. INSTALAR
+    - name: Instalar Apache y firewalld
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo dnf install -y httpd firewalld"
+      register: dnf_install
+      changed_when: "'Nothing to do' not in dnf_install.stdout"
+
+    # 4. FIREWALL
+    - name: Activar firewalld y abrir HTTP
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo systemctl enable --now firewalld &&
+        sudo firewall-cmd --permanent --add-service=http &&
+        sudo firewall-cmd --reload"
+      changed_when: false
+
+    # 5. PÁGINA WEB
+    - name: Crear página web
+      ansible.builtin.shell: >
+        {{ web_ssh }} "echo '<html><head><meta charset=\"utf-8\"></head><body><h1>¡Bienvenido a SRV-WEB!</h1></body></html>' |
+        sudo tee /var/www/html/index.html"
+      changed_when: false
+
+    # 6. SERVICIO
+    - name: Iniciar y habilitar Apache
+      ansible.builtin.shell: >
+        {{ web_ssh }} "sudo systemctl enable --now httpd"
+      changed_when: false
+
+    # 7. VERIFICACIÓN
+    - name: Verificar SELinux
+      ansible.builtin.shell: >
+        {{ web_ssh }} "getenforce"
+      register: selinux_status
+      changed_when: false
+
+    - name: Probar la página desde el nodo de control
+      ansible.builtin.uri:
+        url: "http://{{ web_ip }}"
+        status_code: 200
+      register: web_test
+      until: web_test.status == 200
+      retries: 5
+      delay: 3
+
+    - name: Resultado
+      ansible.builtin.debug:
+        msg: "HTTP {{ web_test.status }} | SELinux: {{ selinux_status.stdout | trim }}"
