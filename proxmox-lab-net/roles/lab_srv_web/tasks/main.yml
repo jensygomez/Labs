@@ -1,10 +1,4 @@
 ---
-- name: Wait for SRV-WEB SSH to become available
-  ansible.builtin.wait_for:
-    host: "{{ lab_srv_web_host }}"
-    port: 22
-    timeout: 180
-
 - name: Install httpd on SRV-WEB
   ansible.builtin.dnf:
     name: httpd

@@ -72,18 +72,24 @@
     fi
   changed_when: false
 
+  
+
 - name: Wire R1-Oficinas <-> vmbr1 (SW1-L2 trunk VLANs 10, 20, 30)
   ansible.builtin.shell: |
     set -euo pipefail
+    created=0
     if ! ip link show sw1-p0 >/dev/null 2>&1; then
       ip link add veth-r1-sw1 type veth peer name sw1-p0
       ip link set veth-r1-sw1 netns "{{ lab_ns_r1 }}"
       ip link set sw1-p0 master vmbr1
       ip link set sw1-p0 up
-      bridge vlan add dev sw1-p0 vid 10-30
       ip netns exec "{{ lab_ns_r1 }}" ip link set veth-r1-sw1 up
+      created=1
     fi
-  changed_when: false
+    bridge vlan add dev sw1-p0 vid 10-30
+    echo "created=${created}"
+  register: sw1_trunk
+  changed_when: "'created=1' in sw1_trunk.stdout"
 
 - name: Configure VLAN subinterfaces on R1-Oficinas
   ansible.builtin.shell: |
