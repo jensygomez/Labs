@@ -129,9 +129,4 @@
   changed_when: false
   failed_when: false
 
-- name: Mostrar resultado del ping desde la VM
-  ansible.builtin.debug:
-    msg: |
-      === RESULTADO DE PING DESDE {{ vm_name }} ===
-      {{ vm_ping_test.stdout | default('Sin salida') }}
-      {{ '✅ CONECTIVIDAD EXITOSA' if vm_ping_test.rc == 0 else '❌ FALLO DE CONECTIVIDAD' }}
+

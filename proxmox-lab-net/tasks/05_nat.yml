@@ -1,0 +1,81 @@
+---
+# ============================================================
+# 05_nat.yml - Configurar NAT para salida a internet
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. VERIFICAR IP_FORWARD EN TODOS LOS ROUTERS
+# ------------------------------------------------------------
+- name: "NAT | Asegurar ip_forward en ROUTER_EDGE"
+  ansible.builtin.shell: |
+    ip netns exec ROUTER_EDGE sysctl -w net.ipv4.ip_forward=1 >/dev/null
+    ip netns exec ROUTER_EDGE sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null
+  changed_when: false
+
+- name: "NAT | Asegurar ip_forward en ROUTER_OFICINAS"
+  ansible.builtin.shell: |
+    ip netns exec ROUTER_OFICINAS sysctl -w net.ipv4.ip_forward=1 >/dev/null
+    ip netns exec ROUTER_OFICINAS sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null
+  changed_when: false
+
+- name: "NAT | Asegurar ip_forward en ROUTER_DATACENTER"
+  ansible.builtin.shell: |
+    ip netns exec ROUTER_DATACENTER sysctl -w net.ipv4.ip_forward=1 >/dev/null
+    ip netns exec ROUTER_DATACENTER sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null
+  changed_when: false
+
+# ------------------------------------------------------------
+# 2. CONFIGURAR NAT MASQUERADE EN EL HOST
+# ------------------------------------------------------------
+- name: "NAT | Agregar regla MASQUERADE para 10.10.0.0/16"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # Verificar si la regla ya existe
+    if ! iptables -t nat -C POSTROUTING -s 10.10.0.0/16 -o vmbr0 -j MASQUERADE 2>/dev/null; then
+      iptables -t nat -A POSTROUTING -s 10.10.0.0/16 -o vmbr0 -j MASQUERADE
+      echo "Regla MASQUERADE agregada"
+    else
+      echo "Regla MASQUERADE ya existe"
+    fi
+  changed_when: "'agregada' in result.stdout"
+  register: result
+
+- name: "NAT | Agregar regla MASQUERADE para 10.20.0.0/24"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if ! iptables -t nat -C POSTROUTING -s 10.20.0.0/24 -o vmbr0 -j MASQUERADE 2>/dev/null; then
+      iptables -t nat -A POSTROUTING -s 10.20.0.0/24 -o vmbr0 -j MASQUERADE
+      echo "Regla MASQUERADE agregada"
+    else
+      echo "Regla MASQUERADE ya existe"
+    fi
+  changed_when: "'agregada' in result.stdout"
+  register: result
+
+# ------------------------------------------------------------
+# 3. VERIFICAR REGLAS NAT
+# ------------------------------------------------------------
+- name: "VERIFY | Mostrar reglas NAT del host"
+  ansible.builtin.shell: iptables -t nat -L POSTROUTING -n -v
+  changed_when: false
+  register: nat_rules
+
+- name: "DEBUG | Reglas NAT"
+  ansible.builtin.debug:
+    var: nat_rules.stdout_lines
+
+# ------------------------------------------------------------
+# 4. PRUEBA DE CONECTIVIDAD A INTERNET
+# ------------------------------------------------------------
+- name: "TEST | Ping a 8.8.8.8 desde PC-IT-01"
+  ansible.builtin.shell: ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 debian@10.10.10.50 "ping -c 3 -W 2 8.8.8.8"
+  register: ping_internet
+  changed_when: false
+  failed_when: false
+
+- name: "RESULTADO | Conectividad a internet"
+  ansible.builtin.debug:
+    msg: |
+      === PING A 8.8.8.8 DESDE PC-IT-01 ===
+      {{ ping_internet.stdout | default('Sin salida') }}
+      {{ '✅ INTERNET FUNCIONA' if ping_internet.rc == 0 else '❌ SIN INTERNET' }}
