@@ -1,0 +1,171 @@
+---
+# ============================================================
+# 02_srv_files.yml - Crear y configurar VM SRV-FILES (AlmaLinux 9)
+# ============================================================
+
+# 1. VARIABLES DE HARDWARE Y RED
+- name: Definir variables de la VM SRV-FILES
+  ansible.builtin.set_fact:
+    vm_vmid: 103
+    vm_name: "SRV-FILES"
+    vm_template_vmid: 9001             # Reutilizamos la plantilla de AlmaLinux 9 de SRV-WEB
+    vm_template_name: "almalinux-9-cloudinit-template"
+    vm_image_url: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2"
+    vm_image_path: "/var/lib/vz/template/iso/almalinux-9-genericcloud.x86_64.qcow2"
+    vm_storage: "local-lvm"
+    vm_cpu: 1
+    vm_ram: 1024
+    vm_network_parent: "vmbr2"         # SW_DATACENTER (Red plana)
+    vm_vlan: ""                        # Sin VLAN tag
+    vm_ip: "10.20.0.51/24"
+    vm_gateway: "10.20.0.1"            # ROUTER_DATACENTER
+    vm_ciuser: "almalinux"
+    vm_password: "almalinux"
+    vm_nameserver: "1.1.1.1"
+    vm_ssh_pubkey_path: "~/.ssh/id_ed25519.pub"
+
+# 2. VERIFICACIÓN DE EXISTENCIA (Idempotencia)
+- name: Verificar si la plantilla Cloud-Init ya existe
+  ansible.builtin.shell: qm status "{{ vm_template_vmid }}" >/dev/null 2>&1
+  register: tpl_exists
+  failed_when: false
+  changed_when: false
+
+- name: Verificar si la VM ya existe en Proxmox
+  ansible.builtin.shell: qm status "{{ vm_vmid }}" >/dev/null 2>&1
+  register: vm_exists
+  failed_when: false
+  changed_when: false
+
+# 3. DESCARGA DE LA IMAGEN (solo si falta la plantilla)
+- name: Asegurar que existe el directorio de imágenes en Proxmox
+  ansible.builtin.file:
+    path: "{{ vm_image_path | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Descargar imagen AlmaLinux 9 Cloud-Init si no existe
+  ansible.builtin.get_url:
+    url: "{{ vm_image_url }}"
+    dest: "{{ vm_image_path }}"
+    mode: "0644"
+  when: tpl_exists.rc != 0
+
+# 4. CREACIÓN DE LA PLANTILLA CLOUD-INIT (solo si no existe)
+- name: Crear plantilla VM Cloud-Init AlmaLinux 9
+  ansible.builtin.shell: |
+    set -euo pipefail
+    qm create "{{ vm_template_vmid }}" \
+      --name "{{ vm_template_name }}" \
+      --memory 2048 \
+      --cores 2 \
+      --cpu x86-64-v2-AES \
+      --net0 virtio,bridge={{ vm_network_parent }} \
+      --scsihw virtio-scsi-pci \
+      --serial0 socket --vga serial0 \
+      --agent enabled=1,fstrim_cloned_disks=1
+
+    qm importdisk "{{ vm_template_vmid }}" "{{ vm_image_path }}" "{{ vm_storage }}"
+    qm set "{{ vm_template_vmid }}" \
+      --scsi0 "{{ vm_storage }}:vm-{{ vm_template_vmid }}-disk-0,discard=on" \
+      --ide2 "{{ vm_storage }}:cloudinit" \
+      --boot order=scsi0 \
+      --ciuser "{{ vm_ciuser }}" \
+      --ipconfig0 ip=dhcp
+
+    qm template "{{ vm_template_vmid }}"
+  when: tpl_exists.rc != 0
+  register: tpl_created
+
+# 5. CLONADO DE LA VM (solo si no existe)
+- name: Clonar VM desde la plantilla Cloud-Init
+  ansible.builtin.shell: |
+    set -euo pipefail
+    qm clone "{{ vm_template_vmid }}" "{{ vm_vmid }}" \
+      --name "{{ vm_name }}" --full true --storage "{{ vm_storage }}"
+  when: vm_exists.rc != 0
+  register: vm_cloned
+
+# 6. CONFIGURACIÓN DE HARDWARE, RED, CLOUD-INIT Y PASSWORD (IDEMPOTENTE)
+- name: Obtener configuración actual completa de la VM
+  ansible.builtin.shell: qm config {{ vm_vmid }}
+  register: vm_current_config
+  changed_when: false
+  failed_when: false
+
+- name: Verificar estado actual de la VM
+  ansible.builtin.shell: qm status {{ vm_vmid }} | awk '{print $2}'
+  register: vm_status
+  changed_when: false
+
+- name: Construir configuración deseada (Adaptada para red sin VLAN)
+  ansible.builtin.set_fact:
+    expected_net0: "virtio,bridge={{ vm_network_parent }}{% if vm_vlan %},tag={{ vm_vlan }}{% endif %}"
+    expected_ipconfig0: "ip={{ vm_ip }},gw={{ vm_gateway }}"
+    net0_regex: "net0: virtio=[^,]+,bridge={{ vm_network_parent }}{% if vm_vlan %},tag={{ vm_vlan }}{% endif %}\\b"
+
+- name: Verificar si la configuración necesita actualización
+  ansible.builtin.set_fact:
+    config_needs_update: >-
+      {{
+        (vm_current_config.stdout | regex_search(net0_regex) is none) or
+        (vm_current_config.stdout | regex_search('cores: ' ~ vm_cpu ~ '\\b') is none) or
+        (vm_current_config.stdout | regex_search('memory: ' ~ vm_ram ~ '\\b') is none) or
+        (vm_current_config.stdout | regex_search('ipconfig0: ' ~ (expected_ipconfig0 | regex_escape)) is none) or
+        (vm_current_config.stdout | regex_search('nameserver: ' ~ (vm_nameserver | regex_escape)) is none)
+      }}
+
+- name: Configurar hardware, red, Cloud-Init y password de la VM
+  ansible.builtin.shell: |
+    set -euo pipefail
+    echo "{{ lookup('file', vm_ssh_pubkey_path) | trim }}" > /tmp/ci_key_{{ vm_vmid }}.pub
+    qm set "{{ vm_vmid }}" \
+      --cores "{{ vm_cpu }}" \
+      --memory "{{ vm_ram }}" \
+      --net0 "{{ expected_net0 }}" \
+      --ciuser "{{ vm_ciuser }}" \
+      --cipassword "{{ vm_password }}" \
+      --sshkeys "/tmp/ci_key_{{ vm_vmid }}.pub" \
+      --ipconfig0 "{{ expected_ipconfig0 }}" \
+      --nameserver "{{ vm_nameserver }}"
+    rm -f "/tmp/ci_key_{{ vm_vmid }}.pub"
+  when: config_needs_update | bool
+  register: vm_configured
+
+- name: Reiniciar VM solo si la configuración cambió y está corriendo
+  ansible.builtin.shell: qm reboot {{ vm_vmid }}
+  when:
+    - vm_configured is changed
+    - vm_status.stdout | trim == "running"
+
+# 7. ENCENDIDO (asegurar que esté corriendo)
+- name: Asegurar que la VM esté corriendo
+  ansible.builtin.shell: |
+    set -euo pipefail
+    STATUS=$(qm status {{ vm_vmid }} | awk '{print $2}')
+    if [ "$STATUS" != "running" ]; then
+      qm start {{ vm_vmid }}
+      echo "VM iniciada"
+    else
+      echo "VM ya estaba corriendo"
+    fi
+  register: vm_start_result
+  changed_when: "'iniciada' in vm_start_result.stdout"
+
+# 8. ESPERA INTELIGENTE (solo si es necesario)
+- name: Esperar a que Cloud-Init aplique la configuración (solo si es necesario)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ "{{ vm_exists.rc | default('1') }}" != "0" ] || \
+       {{ vm_cloned is changed | default(false) }} || \
+       {{ vm_configured is changed | default(false) }} || \
+       {{ vm_start_result is changed | default(false) }}; then
+      echo "Esperando Cloud-Init..."
+      sleep 10
+      timeout 60 bash -c 'until qm guest cmd {{ vm_vmid }} network-get-interfaces 2>/dev/null | grep -q "{{ vm_ip | regex_replace('/.*', '') }}"; do sleep 2; done'
+      echo "Cloud-Init completado"
+    else
+      echo "VM ya configurada, no es necesario esperar"
+    fi
+  changed_when: false
+  failed_when: false
