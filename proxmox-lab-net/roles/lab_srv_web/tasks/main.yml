@@ -1,0 +1,39 @@
+---
+- name: Wait for SRV-WEB SSH to become available
+  ansible.builtin.wait_for:
+    host: "{{ lab_srv_web_host }}"
+    port: 22
+    timeout: 180
+
+- name: Install httpd on SRV-WEB
+  ansible.builtin.dnf:
+    name: httpd
+    state: present
+
+- name: Deploy sample index.html
+  ansible.builtin.copy:
+    dest: /var/www/html/index.html
+    mode: "0644"
+    content: |
+      <!doctype html>
+      <html lang="es">
+      <head><meta charset="utf-8"><title>SRV-WEB</title></head>
+      <body>
+        <h1>SRV-WEB activo (Data Center - vmbr2)</h1>
+        <p>IP: 10.20.0.10 | Rol: lab_srv_web</p>
+      </body>
+      </html>
+
+- name: Enable and start httpd
+  ansible.builtin.systemd:
+    name: httpd
+    state: started
+    enabled: true
+
+- name: Open HTTP port in firewalld if active
+  ansible.builtin.shell: |
+    if systemctl is-active --quiet firewalld; then
+      firewall-cmd --add-service=http --permanent
+      firewall-cmd --reload
+    fi
+  changed_when: false

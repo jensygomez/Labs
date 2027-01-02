@@ -9,3 +9,10 @@
       tags: [acl, it]
     - role: lab_vms_cloudinit
       tags: [vms, cloudinit]
+
+- name: Configure SRV-WEB inside Data Center (vmbr2)
+  hosts: dc_servers
+  become: true
+  roles:
+    - role: lab_srv_web
+      tags: [web, srv_web]
