@@ -1,0 +1,75 @@
+---
+# ============================================================
+# 04_routing.yml - Configurar rutas estáticas (El "Mapa" de la red)
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. RUTAS DENTRO DE LOS NAMESPACES (ROUTERS)
+# ------------------------------------------------------------
+- name: "ROUTING | Configurar rutas en ROUTER_EDGE"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # Salida a internet (vía Host)
+    ip netns exec ROUTER_EDGE ip route replace default via 10.254.0.1
+    # Rutas hacia redes internas (vía ROUTER_OFICINAS y ROUTER_DATACENTER)
+    ip netns exec ROUTER_EDGE ip route replace 10.10.0.0/16 via 10.254.1.2
+    ip netns exec ROUTER_EDGE ip route replace 10.20.0.0/24 via 10.254.2.2
+  changed_when: false
+
+- name: "ROUTING | Configurar ruta por defecto en ROUTER_OFICINAS"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ip netns exec ROUTER_OFICINAS ip route replace default via 10.254.1.1
+  changed_when: false
+
+- name: "ROUTING | Configurar ruta por defecto en ROUTER_DATACENTER"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ip netns exec ROUTER_DATACENTER ip route replace default via 10.254.2.1
+  changed_when: false
+
+# ------------------------------------------------------------
+# 2. RUTAS DE RETORNO EN EL HOST (PROXMOX)
+# ------------------------------------------------------------
+# El host necesita saber cómo llegar a las redes detrás de los routers.
+# Todas las rutas apuntan a 10.254.0.2 (la interfaz de ROUTER_EDGE en el host).
+- name: "ROUTING | Agregar rutas de retorno en el Host Proxmox"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ip route replace {{ item }}
+  loop:
+    - "10.254.1.0/30 via 10.254.0.2"
+    - "10.254.2.0/30 via 10.254.0.2"
+    - "10.10.0.0/16 via 10.254.0.2"
+    - "10.20.0.0/24 via 10.254.0.2"
+  changed_when: false
+
+# ------------------------------------------------------------
+# 3. VERIFICACIÓN
+# ------------------------------------------------------------
+- name: "VERIFY | Mostrar tabla de rutas del Host"
+  ansible.builtin.shell: ip route show
+  changed_when: false
+  register: host_routes
+
+- name: "VERIFY | Mostrar tabla de rutas de ROUTER_EDGE"
+  ansible.builtin.shell: ip netns exec ROUTER_EDGE ip route show
+  changed_when: false
+  register: edge_routes
+
+- name: "VERIFY | Mostrar tabla de rutas de ROUTER_OFICINAS"
+  ansible.builtin.shell: ip netns exec ROUTER_OFICINAS ip route show
+  changed_when: false
+  register: r1_routes
+
+- name: "DEBUG | Resumen de rutas"
+  ansible.builtin.debug:
+    msg: |
+      === RUTAS HOST ===
+      {{ host_routes.stdout_lines | join('\n') }}
+      
+      === RUTAS ROUTER_EDGE ===
+      {{ edge_routes.stdout_lines | join('\n') }}
+      
+      === RUTAS ROUTER_OFICINAS ===
+      {{ r1_routes.stdout_lines | join('\n') }}

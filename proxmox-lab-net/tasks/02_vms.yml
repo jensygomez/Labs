@@ -1,35 +1,137 @@
 ---
 # ============================================================
-# 02_vms.yml - Asegurar existencia y "cableado" de VMs en Proxmox
+# 02_vms.yml - Crear y configurar VMs (Enfoque Proxmox nativo con qm)
 # ============================================================
 
-- name: Ensure PC_IT_01 (VM 9101) has correct network cabling (VLAN 10)
-  community.general.proxmox_kvm:
-    api_host: "{{ ansible_host }}"
-    api_user: "{{ proxmox_api_user | default('root@pam') }}"
-    api_password: "{{ proxmox_api_password }}"
-    validate_certs: false
-    vmid: 9101
-    name: PC_IT_01
-    net0: "virtio,bridge=vmbr1,tag=10"  # <- ESTE ES EL "CABLE"
-    state: present
-  register: vm_config
+# 1. VARIABLES DE HARDWARE Y RED (Fáciles de modificar a futuro)
+- name: Definir variables de la VM PC-IT-01
+  ansible.builtin.set_fact:
+    vm_vmid: 101
+    vm_name: "PC-IT-01"
+    vm_template_vmid: 9000
+    vm_template_name: "debian-12-cloudinit-template"
+    vm_image_url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2"
+    vm_image_path: "/var/lib/vz/template/iso/debian-12-genericcloud-amd64.qcow2"
+    vm_storage: "local-lvm"            # ⚠️ Asegúrate de que este sea tu storage real (a veces es 'local')
+    vm_cpu: 2
+    vm_ram: 2048
+    vm_network_parent: "vmbr1"
+    vm_vlan: 10
+    vm_ip: "10.10.10.50/24"
+    vm_gateway: "10.10.10.1"
+    vm_ciuser: "debian"
+    vm_nameserver: "1.1.1.1"
+    # La clave se lee del nodo de control Ansible, no del host Proxmox
+    vm_ssh_pubkey_path: "~/.ssh/id_ed25519.pub" 
 
-- name: Reboot VM if network config changed
-  community.general.proxmox_kvm:
-    api_host: "{{ ansible_host }}"
-    api_user: "{{ proxmox_api_user | default('root@pam') }}"
-    api_password: "{{ proxmox_api_password }}"
-    validate_certs: false
-    vmid: 9101
-    state: restarted
-  when: vm_config.changed
+# 2. VERIFICACIÓN DE EXISTENCIA (Idempotencia)
+- name: Verificar si la plantilla Cloud-Init ya existe
+  ansible.builtin.shell: qm status "{{ vm_template_vmid }}" >/dev/null 2>&1
+  register: tpl_exists
+  failed_when: false
+  changed_when: false
 
-- name: Ensure VM is running
-  community.general.proxmox_kvm:
-    api_host: "{{ ansible_host }}"
-    api_user: "{{ proxmox_api_user | default('root@pam') }}"
-    api_password: "{{ proxmox_api_password }}"
-    validate_certs: false
-    vmid: 9101
-    state: started
+- name: Verificar si la VM ya existe en Proxmox
+  ansible.builtin.shell: qm status "{{ vm_vmid }}" >/dev/null 2>&1
+  register: vm_exists
+  failed_when: false
+  changed_when: false
+
+# 3. DESCARGA DE LA IMAGEN CLOUD-INIT (solo si falta la plantilla)
+- name: Asegurar que existe el directorio de imágenes en Proxmox
+  ansible.builtin.file:
+    path: "{{ vm_image_path | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Descargar imagen Debian Cloud-Init si no existe
+  ansible.builtin.get_url:
+    url: "{{ vm_image_url }}"
+    dest: "{{ vm_image_path }}"
+    mode: "0644"
+  when: tpl_exists.rc != 0
+
+# 4. CREACIÓN DE LA PLANTILLA CLOUD-INIT (solo si no existe)
+- name: Crear plantilla VM Cloud-Init
+  ansible.builtin.shell: |
+    set -euo pipefail
+    qm create "{{ vm_template_vmid }}" \
+      --name "{{ vm_template_name }}" \
+      --memory 2048 \
+      --cores 2 \
+      --cpu x86-64-v2-AES \
+      --net0 virtio,bridge={{ vm_network_parent }} \
+      --scsihw virtio-scsi-pci \
+      --serial0 socket --vga serial0 \
+      --agent enabled=1,fstrim_cloned_disks=1
+
+    qm importdisk "{{ vm_template_vmid }}" "{{ vm_image_path }}" "{{ vm_storage }}"
+    
+    qm set "{{ vm_template_vmid }}" \
+      --scsi0 "{{ vm_storage }}:vm-{{ vm_template_vmid }}-disk-0,discard=on" \
+      --ide2 "{{ vm_storage }}:cloudinit" \
+      --boot order=scsi0 \
+      --ciuser "{{ vm_ciuser }}" \
+      --ipconfig0 ip=dhcp
+
+    qm template "{{ vm_template_vmid }}"
+  when: tpl_exists.rc != 0
+  register: tpl_created
+
+# 5. CLONADO DE LA VM (solo si no existe)
+- name: Clonar VM desde la plantilla Cloud-Init
+  ansible.builtin.shell: |
+    set -euo pipefail
+    qm clone "{{ vm_template_vmid }}" "{{ vm_vmid }}" \
+      --name "{{ vm_name }}" --full true --storage "{{ vm_storage }}"
+  when: vm_exists.rc != 0
+  register: vm_cloned
+
+# 6. CONFIGURACIÓN DE HARDWARE, RED Y CLOUD-INIT
+- name: Configurar hardware, red y Cloud-Init de la VM
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # Escribimos la clave pública en el host Proxmox temporalmente
+    echo "{{ lookup('file', vm_ssh_pubkey_path) | trim }}" > /tmp/ci_key_{{ vm_vmid }}.pub
+    
+    qm set "{{ vm_vmid }}" \
+      --cores "{{ vm_cpu }}" \
+      --memory "{{ vm_ram }}" \
+      --net0 "virtio,bridge={{ vm_network_parent }},tag={{ vm_vlan }}" \
+      --ciuser "{{ vm_ciuser }}" \
+      --sshkeys "/tmp/ci_key_{{ vm_vmid }}.pub" \
+      --ipconfig0 "ip={{ vm_ip }},gw={{ vm_gateway }}" \
+      --nameserver "{{ vm_nameserver }}"
+      
+    rm -f "/tmp/ci_key_{{ vm_vmid }}.pub"
+  # Se ejecuta siempre para asegurar el estado deseado (idempotencia de configuración)
+  register: vm_configured
+
+# 7. ENCENDIDO Y VERIFICACIÓN
+- name: Iniciar la VM
+  ansible.builtin.shell: |
+    qm status "{{ vm_vmid }}" | grep -q "running" || qm start "{{ vm_vmid }}"
+  when: vm_exists.rc != 0 or vm_cloned is changed
+
+- name: Esperar a que el QEMU Guest Agent reporte la IP (máx 60s)
+  ansible.builtin.shell: |
+    # Damos 5 segundos iniciales para que arranque el agente
+    sleep 5
+    timeout 60 bash -c 'until qm guest cmd {{ vm_vmid }} network-get-interfaces 2>/dev/null | grep -q "10.10.10.50"; do sleep 2; done'
+  changed_when: false
+  failed_when: false
+  when: vm_exists.rc != 0 or vm_cloned is changed or vm_configured is changed
+
+# 8. PRUEBA DE CONECTIVIDAD DESDE LA VM
+- name: TEST FINAL | Ping a internet (8.8.8.8) desde PC-IT-01
+  ansible.builtin.shell: qm guest cmd {{ vm_vmid }} ping -c 3 -W 2 8.8.8.8
+  register: vm_ping_test
+  changed_when: false
+  failed_when: false
+
+- name: Mostrar resultado del ping desde la VM
+  ansible.builtin.debug:
+    msg: |
+      === RESULTADO DE PING DESDE {{ vm_name }} ===
+      {{ vm_ping_test.stdout | default('Sin salida') }}
+      {{ '✅ CONECTIVIDAD EXITOSA' if vm_ping_test.rc == 0 else '❌ FALLO DE CONECTIVIDAD' }}
