@@ -1,7 +1,11 @@
 ---
-- name: Deploy Proxmox internal lab network (Router-EDGE, R1-Oficinas, R2-DC)
+- name: Deploy Proxmox internal lab network and Cloud-Init VMs
   hosts: proxmox
   become: true
   roles:
-    - lab_network
-    - lab_acl_it
+    - role: lab_network
+      tags: [network]
+    - role: lab_acl_it
+      tags: [acl, it]
+    - role: lab_vms_cloudinit
+      tags: [vms, cloudinit]
