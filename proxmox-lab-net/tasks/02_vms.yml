@@ -1,0 +1,35 @@
+---
+# ============================================================
+# 02_vms.yml - Asegurar existencia y "cableado" de VMs en Proxmox
+# ============================================================
+
+- name: Ensure PC_IT_01 (VM 9101) has correct network cabling (VLAN 10)
+  community.general.proxmox_kvm:
+    api_host: "{{ ansible_host }}"
+    api_user: "{{ proxmox_api_user | default('root@pam') }}"
+    api_password: "{{ proxmox_api_password }}"
+    validate_certs: false
+    vmid: 9101
+    name: PC_IT_01
+    net0: "virtio,bridge=vmbr1,tag=10"  # <- ESTE ES EL "CABLE"
+    state: present
+  register: vm_config
+
+- name: Reboot VM if network config changed
+  community.general.proxmox_kvm:
+    api_host: "{{ ansible_host }}"
+    api_user: "{{ proxmox_api_user | default('root@pam') }}"
+    api_password: "{{ proxmox_api_password }}"
+    validate_certs: false
+    vmid: 9101
+    state: restarted
+  when: vm_config.changed
+
+- name: Ensure VM is running
+  community.general.proxmox_kvm:
+    api_host: "{{ ansible_host }}"
+    api_user: "{{ proxmox_api_user | default('root@pam') }}"
+    api_password: "{{ proxmox_api_password }}"
+    validate_certs: false
+    vmid: 9101
+    state: started
